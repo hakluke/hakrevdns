@@ -70,6 +70,10 @@ func main() {
 		resolvers = append(resolvers, defaultResolvers...)
 	}
 
+	// Fall back to the system resolver only when the user did not request
+	// -r, -R, or -U. An empty -R file must not silently change resolver mode.
+	useSystemResolver := opts.ResolverFile == "" && opts.ResolverIP == "" && !opts.UseDefault
+
 	numWorkers := opts.Threads
 
 	work := make(chan string)
@@ -85,16 +89,16 @@ func main() {
 
 	for i := 0; i < numWorkers; i++ {
 		wg.Add(1)
-		go doWork(work, wg, resolvers)
+		go doWork(work, wg, resolvers, useSystemResolver)
 	}
 	wg.Wait()
 }
 
-func doWork(work chan string, wg *sync.WaitGroup, resolvers []string) {
+func doWork(work chan string, wg *sync.WaitGroup, resolvers []string, useSystemResolver bool) {
 	defer wg.Done()
 
 	for ip := range work {
-		addr, err := lookupAddr(ip, resolvers)
+		addr, err := lookupAddr(ip, resolvers, useSystemResolver)
 		if err != nil {
 			// Uncomment this line if you want to see unresolved IPs
 			// fmt.Fprintf(os.Stderr, "Failed to resolve IP: %s\n", ip)
@@ -112,9 +116,9 @@ func doWork(work chan string, wg *sync.WaitGroup, resolvers []string) {
 }
 
 // lookupAddr performs a reverse DNS lookup for ip.
-// When resolvers is empty, the system resolver is used.
-func lookupAddr(ip string, resolvers []string) ([]string, error) {
-	if len(resolvers) == 0 {
+// When useSystemResolver is true, the system resolver is used.
+func lookupAddr(ip string, resolvers []string, useSystemResolver bool) ([]string, error) {
+	if useSystemResolver {
 		return net.DefaultResolver.LookupAddr(context.Background(), ip)
 	}
 

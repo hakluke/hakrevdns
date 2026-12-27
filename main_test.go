@@ -8,7 +8,7 @@ import (
 )
 
 func TestLookupAddrFallsBackToSystemResolver(t *testing.T) {
-	names, err := lookupAddr("127.0.0.1", nil)
+	names, err := lookupAddr("127.0.0.1", nil, true)
 	if err != nil {
 		t.Fatalf("system resolver lookup failed: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestLookupAddrUsesCustomResolver(t *testing.T) {
 		opts.Port = origPort
 	}()
 
-	names, err := lookupAddr("10.0.0.1", []string{"127.0.0.1"})
+	names, err := lookupAddr("10.0.0.1", []string{"127.0.0.1"}, false)
 	if err != nil {
 		t.Fatalf("custom resolver lookup failed: %v", err)
 	}
@@ -52,11 +52,18 @@ func TestLookupAddrUsesCustomResolver(t *testing.T) {
 }
 
 func TestLookupAddrEmptyResolversDoesNotQueryCustomList(t *testing.T) {
-	// An empty resolver list must not silently skip lookups the way the
-	// previous implementation did when -r/-R/-U were omitted.
-	_, err := lookupAddr("127.0.0.1", []string{})
+	// Default invocation (no -r/-R/-U) must perform lookups via the system resolver.
+	_, err := lookupAddr("127.0.0.1", []string{}, true)
 	if err != nil {
-		t.Fatalf("empty resolver list should use the system resolver: %v", err)
+		t.Fatalf("default invocation should use the system resolver: %v", err)
+	}
+}
+
+func TestLookupAddrEmptyCustomResolversDoesNotUseSystemResolver(t *testing.T) {
+	// -R with an empty file previously produced no output; keep that behavior.
+	_, err := lookupAddr("127.0.0.1", []string{}, false)
+	if err == nil {
+		t.Fatal("empty custom resolver list should not fall back to the system resolver")
 	}
 }
 
