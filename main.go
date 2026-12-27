@@ -94,34 +94,49 @@ func doWork(work chan string, wg *sync.WaitGroup, resolvers []string) {
 	defer wg.Done()
 
 	for ip := range work {
-		resolved := false
-
-		for _, resolverIP := range resolvers {
-			r := &net.Resolver{
-				PreferGo: true,
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					d := net.Dialer{}
-					return d.DialContext(ctx, opts.Protocol, fmt.Sprintf("%s:%d", resolverIP, opts.Port))
-				},
-			}
-
-			addr, err := r.LookupAddr(context.Background(), ip)
-			if err == nil {
-				for _, a := range addr {
-					if opts.Domain {
-						fmt.Println(strings.TrimRight(a, "."))
-					} else {
-						fmt.Println(ip, "\t", a)
-					}
-				}
-				resolved = true
-				break
-			}
-		}
-
-		if !resolved {
+		addr, err := lookupAddr(ip, resolvers)
+		if err != nil {
 			// Uncomment this line if you want to see unresolved IPs
 			// fmt.Fprintf(os.Stderr, "Failed to resolve IP: %s\n", ip)
+			continue
+		}
+
+		for _, a := range addr {
+			if opts.Domain {
+				fmt.Println(strings.TrimRight(a, "."))
+			} else {
+				fmt.Println(ip, "\t", a)
+			}
 		}
 	}
+}
+
+// lookupAddr performs a reverse DNS lookup for ip.
+// When resolvers is empty, the system resolver is used.
+func lookupAddr(ip string, resolvers []string) ([]string, error) {
+	if len(resolvers) == 0 {
+		return net.DefaultResolver.LookupAddr(context.Background(), ip)
+	}
+
+	var lastErr error
+	for _, resolverIP := range resolvers {
+		r := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				d := net.Dialer{}
+				return d.DialContext(ctx, opts.Protocol, fmt.Sprintf("%s:%d", resolverIP, opts.Port))
+			},
+		}
+
+		addr, err := r.LookupAddr(context.Background(), ip)
+		if err == nil {
+			return addr, nil
+		}
+		lastErr = err
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no resolvers available")
+	}
+	return nil, lastErr
 }
