@@ -70,6 +70,10 @@ func main() {
 		resolvers = append(resolvers, defaultResolvers...)
 	}
 
+	// Fall back to the system resolver only when the user did not request
+	// -r, -R, or -U. An empty -R file must not silently change resolver mode.
+	useSystemResolver := opts.ResolverFile == "" && opts.ResolverIP == "" && !opts.UseDefault
+
 	numWorkers := opts.Threads
 
 	work := make(chan string)
@@ -85,43 +89,58 @@ func main() {
 
 	for i := 0; i < numWorkers; i++ {
 		wg.Add(1)
-		go doWork(work, wg, resolvers)
+		go doWork(work, wg, resolvers, useSystemResolver)
 	}
 	wg.Wait()
 }
 
-func doWork(work chan string, wg *sync.WaitGroup, resolvers []string) {
+func doWork(work chan string, wg *sync.WaitGroup, resolvers []string, useSystemResolver bool) {
 	defer wg.Done()
 
 	for ip := range work {
-		resolved := false
-
-		for _, resolverIP := range resolvers {
-			r := &net.Resolver{
-				PreferGo: true,
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					d := net.Dialer{}
-					return d.DialContext(ctx, opts.Protocol, fmt.Sprintf("%s:%d", resolverIP, opts.Port))
-				},
-			}
-
-			addr, err := r.LookupAddr(context.Background(), ip)
-			if err == nil {
-				for _, a := range addr {
-					if opts.Domain {
-						fmt.Println(strings.TrimRight(a, "."))
-					} else {
-						fmt.Println(ip, "\t", a)
-					}
-				}
-				resolved = true
-				break
-			}
-		}
-
-		if !resolved {
+		addr, err := lookupAddr(ip, resolvers, useSystemResolver)
+		if err != nil {
 			// Uncomment this line if you want to see unresolved IPs
 			// fmt.Fprintf(os.Stderr, "Failed to resolve IP: %s\n", ip)
+			continue
+		}
+
+		for _, a := range addr {
+			if opts.Domain {
+				fmt.Println(strings.TrimRight(a, "."))
+			} else {
+				fmt.Println(ip, "\t", a)
+			}
 		}
 	}
+}
+
+// lookupAddr performs a reverse DNS lookup for ip.
+// When useSystemResolver is true, the system resolver is used.
+func lookupAddr(ip string, resolvers []string, useSystemResolver bool) ([]string, error) {
+	if useSystemResolver {
+		return net.DefaultResolver.LookupAddr(context.Background(), ip)
+	}
+
+	var lastErr error
+	for _, resolverIP := range resolvers {
+		r := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				d := net.Dialer{}
+				return d.DialContext(ctx, opts.Protocol, fmt.Sprintf("%s:%d", resolverIP, opts.Port))
+			},
+		}
+
+		addr, err := r.LookupAddr(context.Background(), ip)
+		if err == nil {
+			return addr, nil
+		}
+		lastErr = err
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no resolvers available")
+	}
+	return nil, lastErr
 }

@@ -33,6 +33,8 @@ hakluke~$ prips 173.0.84.0/24 | hakrevdns
 ...
 ```
 
+When no resolver is specified with `-r`, `-R`, or `-U`, lookups use the system resolver.
+
 ### Parameters
 
 ```sh
